@@ -409,7 +409,6 @@ try {
   if (steamResult === 'error') toast('Steam не подтвердил вход. Попробуй ещё раз.');
   if (googleResult === 'connected' && google.subject) {
     toast('Вход через Google выполнен.');
-    if (state.name==='Игрок Google') editProfile();
   }
   if (!profileStore.available) toast('Хранилище недоступно. Изменения могут не сохраниться.');
   if (!snapshot) toast('Открыта основная подборка. Расширенный каталог пока недоступен.');

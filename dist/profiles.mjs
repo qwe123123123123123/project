@@ -176,6 +176,6 @@ export function accountsPanel({profileStore, steam, google, googleStatus, esc, i
     + '<ul class="profile-options">' + signedRow + localRows + '</ul>'
     + '<form id="new-profile-form" class="new-profile-form"><label class="field">Имя нового профиля'
     + '<input name="name" maxlength="32" required></label><button class="btn small">Создать</button></form>'
-    + '</div><div class="steam-account"><section><h2>Google</h2>' + googleActions + notice + '</section><section><h2>Steam</h2>' + steamActions + '</section>'
-    + '<p class="info-note">Коллекции, оценки и анкеты профилей хранятся в этом браузере.</p></div></section>';
+    + '</div><div class="steam-account"><section><h2>Google</h2>' + googleActions + notice
+    + '</section><section><h2>Steam</h2>' + steamActions + '</section></div></section>';
 }
