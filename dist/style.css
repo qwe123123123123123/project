@@ -104,6 +104,12 @@
 .taste-actions .chip[aria-pressed="true"]{border-color:var(--lime,#d1f35c);color:var(--lime,#d1f35c)}
 
 .accounts-panel{display:grid;grid-template-columns:1.2fr 1fr;gap:24px;margin-block:20px}
+.profile-actions{display:flex;flex-wrap:wrap;gap:8px;margin-left:auto}
+.profile-signed-in{cursor:default}
+.account-connected{display:flex;align-items:center;gap:8px;color:var(--accent);margin-bottom:10px}
+.account-notice{margin:12px 0 0;padding:10px 12px;border:1px solid var(--border);border-radius:8px;color:var(--text);background:var(--raised)}
+#profile-form .inline-actions{margin-block:0}
+@media(max-width:680px){.profile-actions{width:100%;margin-left:0}}
 .accounts-panel>div{min-width:0}
 .accounts-panel h2{margin-bottom:12px}
 .steam-account{border-left:1px solid var(--border);padding-left:24px}

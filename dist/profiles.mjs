@@ -126,8 +126,21 @@ export function demoPanel(profileStore, icon) {
       ${icon(demo.icon)}<span><strong>${demo.label}</strong><small>${demo.note}</small></span></button>`).join('')}</div></section>`;
 }
 
-export function accountsPanel({profileStore, steam, google, esc, icon}) {
+const googleMessages = {
+  cancel:'Вход отменён. Попробуй снова, когда будешь готов.',
+  state:'Подтверждение входа истекло или открыто в другой вкладке. Начни вход заново в этой вкладке.',
+  expired:'Google отклонил код входа. Нажми «Войти через Google» и выбери аккаунт снова.',
+  configuration:'Google отклонил настройки входа NextPlay. Требуется проверка OAuth-клиента.',
+  unavailable:'Google временно недоступен. Попробуй снова через минуту.',
+  session:'Вход подтверждён, но браузер не сохранил сессию. Разреши хранение данных для NextPlay и повтори вход.',
+  identity:'NextPlay не смог проверить ответ Google. Попробуй войти ещё раз.',
+  rejected:'Google не завершил вход. Попробуй снова.',
+  error:'Google не завершил вход. Попробуй снова.',
+};
+
+export function accountsPanel({profileStore, steam, google, googleStatus, esc, icon}) {
   const activeSteam = Boolean(steam.steamId);
+  const activeGoogle = profileStore.id.startsWith('google-');
   const localRows = profileStore.list().map(({id, name}) => {
     const selected = id === profileStore.id;
     return '<li><button type="button" class="profile-option" data-profile-id="' + id + '"'
@@ -150,14 +163,19 @@ export function accountsPanel({profileStore, steam, google, esc, icon}) {
       + '<button class="btn small" data-action="import">Импортировать файлы или список игр</button>';
   }
   const googleActions = google.subject
-    ? '<p>Вход выполнен</p><button class="btn small" data-action="google-logout">Выйти из Google</button>'
+    ? '<p class="account-connected">' + icon('check') + ' Аккаунт Google подключён</p><button class="btn small" data-action="google-logout">Выйти из Google</button>'
     : google.available
       ? '<a class="btn primary" href="/api/google/login">Войти через Google ' + icon('arrow-up-right') + '</a><p class="info-note">При первом входе создаётся профиль.</p>'
       : '<p class="info-note">Вход станет доступен после настройки Google.</p>';
+  const signedRow = activeGoogle ? '<li><div class="profile-option profile-signed-in" aria-current="true"><span class="profile-initial">'
+    + esc(profileStore.current.name.charAt(0).toUpperCase()) + '</span><span>' + esc(profileStore.current.name)
+    + '<small>Профиль Google</small></span><small class="profile-active">Выбран</small></div></li>' : '';
+  const notice = Object.hasOwn(googleMessages, googleStatus)
+    ? '<p class="account-notice" role="status">' + googleMessages[googleStatus] + '</p>' : '';
   return '<section class="panel accounts-panel"><div class="account-list"><h2>Профили</h2>'
-    + '<ul class="profile-options">' + localRows + '</ul>'
+    + '<ul class="profile-options">' + signedRow + localRows + '</ul>'
     + '<form id="new-profile-form" class="new-profile-form"><label class="field">Имя нового профиля'
     + '<input name="name" maxlength="32" required></label><button class="btn small">Создать</button></form>'
-    + '</div><div class="steam-account"><section><h2>Google</h2>' + googleActions + '</section><section><h2>Steam</h2>' + steamActions + '</section>'
+    + '</div><div class="steam-account"><section><h2>Google</h2>' + googleActions + notice + '</section><section><h2>Steam</h2>' + steamActions + '</section>'
     + '<p class="info-note">Коллекции, оценки и анкеты профилей хранятся в этом браузере.</p></div></section>';
 }

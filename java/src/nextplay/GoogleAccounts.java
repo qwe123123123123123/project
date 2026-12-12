@@ -25,9 +25,7 @@ final class GoogleAccounts {
     private static final Duration SESSION_TTL = Duration.ofHours(12);
     private static final String AUTH = "https://accounts.google.com/o/oauth2/v2/auth";
     private static final URI TOKEN = URI.create("https://oauth2.googleapis.com/token");
-    private static final URI USERINFO = URI.create("https://openidconnect.googleapis.com/v1/userinfo");
-    private static final Pattern ACCESS_TOKEN = Pattern.compile("[,{]\\s*\"access_token\"\\s*:\\s*\"([A-Za-z0-9._~+/-]+=*)\"");
-    private static final Pattern SUBJECT = Pattern.compile("[,{]\\s*\"sub\"\\s*:\\s*\"([A-Za-z0-9._:-]{1,255})\"");
+    private static final String JWT_PATTERN = "[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+";
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final URI origin;
     private final String clientId;
@@ -87,59 +85,92 @@ final class GoogleAccounts {
         String challenge = base64(digest(verifier(state)));
         SteamAccounts.redirect(exchange, AUTH + "?" + SteamAccounts.encode(Map.of(
             "client_id", clientId, "redirect_uri", callback, "response_type", "code", "scope", "openid",
-            "state", state, "code_challenge", challenge, "code_challenge_method", "S256", "prompt", "select_account"
+            "state", state, "nonce", nonce(state), "code_challenge", challenge, "code_challenge_method", "S256", "prompt", "select_account"
         )));
     }
 
     private void callback(HttpExchange exchange) throws IOException {
-        String result = "error";
+        String result = "state";
         try {
             Map<String, String> reply = SteamAccounts.decode(exchange.getRequestURI().getRawQuery());
             String state = verifyCookie(STATE, readCookie(exchange, STATE), "[A-Za-z0-9_-]{43}");
             if (state != null && state.equals(reply.get("state"))) {
                 setCookie(exchange, STATE, "", Duration.ZERO);
+                result = "rejected";
                 if ("access_denied".equals(reply.get("error"))) result = "cancel";
                 else if (reply.containsKey("code") && !reply.containsKey("error")) {
-                    String subject = userSubject(reply.get("code"), state);
-                    if (subject != null) {
-                        setCookie(exchange, SESSION, signCookie(SESSION, subject, SESSION_TTL), SESSION_TTL);
+                    TokenResult token = exchangeCode(reply.get("code"), state);
+                    result = token.status;
+                    if (token.subject != null) {
+                        setCookie(exchange, SESSION, signCookie(SESSION, token.subject, SESSION_TTL), SESSION_TTL);
                         result = "connected";
                     }
                 }
             }
-        } catch (IllegalArgumentException | IOException error) {
-            // Return a generic status without exposing the provider's body, tokens or codes.
+        } catch (IllegalArgumentException error) {
+            result = "state";
+        } catch (IOException error) {
+            result = "unavailable";
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
+            result = "unavailable";
         }
+        System.out.println("Google OAuth completed: " + result);
         SteamAccounts.redirect(exchange, "/?google=" + result + "#profile");
     }
 
-    private String userSubject(String code, String state) throws IOException, InterruptedException {
+    private record TokenResult(String subject, String status) {}
+
+    private TokenResult exchangeCode(String code, String state) throws IOException, InterruptedException {
         String form = SteamAccounts.encode(Map.of("code", code, "client_id", clientId, "client_secret", clientSecret,
             "redirect_uri", callback, "grant_type", "authorization_code", "code_verifier", verifier(state)));
         HttpRequest tokenRequest = HttpRequest.newBuilder(TOKEN).timeout(Duration.ofSeconds(8))
             .header("Content-Type", "application/x-www-form-urlencoded")
             .POST(HttpRequest.BodyPublishers.ofString(form)).build();
-        String accessToken = providerField(tokenRequest, ACCESS_TOKEN);
-        if (accessToken == null) return null;
-        // Read the subject directly from Google's HTTPS UserInfo endpoint using its scoped access token.
-        HttpRequest infoRequest = HttpRequest.newBuilder(USERINFO).timeout(Duration.ofSeconds(8))
-            .header("Authorization", "Bearer " + accessToken).GET().build();
-        String subject = providerField(infoRequest, SUBJECT);
-        return subject == null ? null : HexFormat.of().formatHex(digest(clientId + "\n" + subject));
+        HttpResponse<String> reply = client.send(tokenRequest, HttpResponse.BodyHandlers.ofString());
+        if (reply.body().length() > 32768 || reply.statusCode() >= 500) return new TokenResult(null, "unavailable");
+        if (reply.statusCode() != 200) {
+            String error = stringField(reply.body(), "error", "[a-z_]+", "");
+            return new TokenResult(null, switch (error) {
+                case "invalid_client", "unauthorized_client" -> "configuration";
+                case "invalid_grant" -> "expired";
+                default -> "rejected";
+            });
+        }
+        // The ID token is received directly from Google's HTTPS token endpoint. The browser never supplies it.
+        String token = stringField(reply.body(), "id_token", JWT_PATTERN, "");
+        String subject = verifiedSubject(token, clientId, nonce(state), Instant.now());
+        return new TokenResult(subject, subject == null ? "identity" : "connected");
     }
 
-    private String providerField(HttpRequest request, Pattern field) throws IOException, InterruptedException {
-        HttpResponse<String> reply = client.send(request, HttpResponse.BodyHandlers.ofString());
-        if (reply.statusCode() != 200 || reply.body().length() > 32768) return null;
-        var matcher = field.matcher(reply.body());
-        if (!matcher.find()) return null;
+    static String verifiedSubject(String token, String audience, String nonce, Instant now) {
+        if (!token.matches(JWT_PATTERN)) return null;
+        try {
+            String body = new String(Base64.getUrlDecoder().decode(token.split("\\.")[1]), StandardCharsets.UTF_8);
+            String issuer = stringField(body, "iss", "(?:https://)?accounts\\.google\\.com", "");
+            if (issuer.isEmpty() || !audience.equals(stringField(body, "aud", "[A-Za-z0-9._-]+", ""))
+                || !nonce.equals(stringField(body, "nonce", "[A-Za-z0-9_-]+", ""))) return null;
+            String party = stringField(body, "azp", "[A-Za-z0-9._-]+", audience);
+            String expiry = field(body, "exp", "([0-9]{1,12})", "0");
+            if (!audience.equals(party) || Long.parseLong(expiry) <= now.getEpochSecond()) return null;
+            String subject = stringField(body, "sub", "[A-Za-z0-9._:-]{1,255}", "");
+            return subject.isEmpty() ? null : HexFormat.of().formatHex(digest(audience + "\n" + subject));
+        } catch (IllegalArgumentException error) { return null; }
+    }
+
+    private static String stringField(String body, String key, String allowed, String fallback) {
+        return field(body, key, "\"(" + allowed + ")\"", fallback);
+    }
+
+    private static String field(String body, String key, String valuePattern, String fallback) {
+        var matcher = Pattern.compile("[,{]\\s*\"" + key + "\"\\s*:\\s*" + valuePattern + "(?=\\s*[,}])").matcher(body);
+        if (!matcher.find()) return fallback;
         String value = matcher.group(1);
-        return matcher.find() ? null : value;
+        return matcher.find() ? fallback : value;
     }
 
     private String verifier(String state) { return base64(signature("google_pkce", state)); }
+    private String nonce(String state) { return base64(signature("google_nonce", state)); }
 
     private String signCookie(String name, String value, Duration duration) {
         String payload = value + "." + Instant.now().plus(duration).getEpochSecond();

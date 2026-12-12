@@ -18,6 +18,7 @@ const profileStore=profiles({getItem:key=>localStorage.getItem(key),setItem:(key
 let state=profileStore.current;
 let steam={available:false, libraryAvailable:false, steamId:null}, changingAccount=false;
 let google={available:false, subject:null};
+let googleStatus='';
 let modelReport;
 let games=[],route='home',query='',genre='',category='all',libraryTab='wishlist',hls,installPrompt,importPending=[];
 const icon=name=>`<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="icons.svg#${name}"></use></svg>`;
@@ -34,6 +35,7 @@ function save(){
 function showProfile(next, page='profile') {
   if (!next) return;
   state=next;
+  if (googleStatus==='connected' && !google.subject) googleStatus='';
   importPending=[];
   libraryTab='wishlist';
   pages.discover=pages.library=1;
@@ -187,7 +189,7 @@ async function loadDiscoverResults(target) {
 }
 
 function library(){const ids=state[libraryTab],list=games.filter(g=>ids.includes(g.id));return head('ЛИЧНАЯ КОЛЛЕКЦИЯ','Моя библиотека','Игры, которые уже есть, и планы на потом')+`<div class="section-heading"><div class="chips"><button class="chip ${libraryTab==='wishlist'?'active':''}" data-library="wishlist">Хочу поиграть · ${state.wishlist.length}</button><button class="chip ${libraryTab==='owned'?'active':''}" data-library="owned">Уже есть · ${state.owned.length}</button></div><button class="btn small" data-action="import">+ Импорт</button></div>${displayGrid(list, 'library', empty('Здесь начинается твоя коллекция',libraryTab==='owned'?'Импортируй список или отметь «Уже есть» в карточке игры.':'Сохрани первую игру из каталога.','catalog','Открыть каталог'))}<p class="info-note">Резервная копия коллекции — в профиле</p>`;}
-function profile(){const counts=genres.map(g=>[g,games.filter(x=>state.owned.includes(x.id)&&x.genres.includes(g)).length]).filter(x=>x[1]).sort((a,b)=>b[1]-a[1]);return `<div class="profile-hero"><span class="avatar">${esc(state.name[0].toUpperCase())}</span><div><h1>${esc(state.name)}</h1><p>${esc(state.bio)}</p></div><button class="btn small" data-action="import">+ Добавить игры</button></div>${accountsPanel({profileStore,steam,google,esc,icon})}${demoPanel(profileStore,icon)}<div class="stats"><div class="stat"><b>${state.owned.length}</b><span>Игр в библиотеке</span></div><div class="stat"><b>${state.wishlist.length}</b><span>Хочу попробовать</span></div><div class="stat"><b>${state.reviews.length}</b><span>Моих отзывов</span></div></div><div class="profile-columns"><form id="profile-form" class="panel"><h3>Знакомимся ближе</h3><label class="field">Как тебя называть?<input name="name" value="${esc(state.name)}" maxlength="32" required></label><label class="field" style="margin-top:17px">Пара слов о себе<textarea name="bio" maxlength="180">${esc(state.bio)}</textarea></label><button class="btn primary">Сохранить профиль</button><p class="info-note">Сохраняется на этом устройстве</p></form><div class="panel"><h3>Жанры в библиотеке</h3>${counts.length?counts.map(([g,n])=>`<div class="taste-line"><span>${g}</span><span>${n} игр</span></div><div class="taste-bar"><i style="width:${n/state.owned.length*100}%"></i></div>`).join(''):'<p>Импортируй библиотеку, и здесь появятся твои любимые жанры.</p>'}<div class="inline-actions"><button class="btn small" data-action="export">↓ Скачать профиль</button><label class="btn small file-picker">↑ Восстановить<input type="file" id="restore-file" accept="application/json,.json" aria-label="Восстановить профиль из файла"></label></div><p class="info-note">Резервная копия содержит коллекцию, настройки, отзывы и обсуждения. Веб-версия и приложение хранят профили отдельно.</p></div></div>`;}
+function profile(){const counts=genres.map(g=>[g,games.filter(x=>state.owned.includes(x.id)&&x.genres.includes(g)).length]).filter(x=>x[1]).sort((a,b)=>b[1]-a[1]);return `<div class="profile-hero"><span class="avatar">${esc(state.name[0].toUpperCase())}</span><div><h1>${esc(state.name)}</h1><p>${esc(state.bio)}</p></div><div class="profile-actions"><button type="button" class="btn primary" data-action="edit-profile">Изменить ник</button><button type="button" class="btn" data-action="import">Добавить игры</button></div></div>${accountsPanel({profileStore,steam,google,googleStatus,esc,icon})}${demoPanel(profileStore,icon)}<div class="stats"><div class="stat"><b>${state.owned.length}</b><span>Игр в библиотеке</span></div><div class="stat"><b>${state.wishlist.length}</b><span>Хочу попробовать</span></div><div class="stat"><b>${state.reviews.length}</b><span>Моих отзывов</span></div></div><div class="profile-details"><div class="panel"><h3>Жанры в библиотеке</h3>${counts.length?counts.map(([g,n])=>`<div class="taste-line"><span>${g}</span><span>${n} игр</span></div><div class="taste-bar"><i style="width:${n/state.owned.length*100}%"></i></div>`).join(''):'<p>Импортируй библиотеку, и здесь появятся твои любимые жанры.</p>'}<div class="inline-actions"><button class="btn small" data-action="export">↓ Скачать профиль</button><label class="btn small file-picker">↑ Восстановить<input type="file" id="restore-file" accept="application/json,.json" aria-label="Восстановить профиль из файла"></label></div><p class="info-note">Резервная копия содержит коллекцию, настройки, отзывы и обсуждения. Веб-версия и приложение хранят профили отдельно.</p></div></div>`;}
 const seedTopics=[{id:'welcome',title:'Во что поиграть после тяжёлого дня?',body:'Какие игры вы выбираете, когда не хочется соревноваться или учить сложные правила? Поделитесь своими вариантами.',author:'Редакция NEXTPLAY',category:'Советы',seed:true},{id:'coop',title:'Ищем идеальный кооператив на двоих',body:'Portal 2 — для совместных головоломок, Terraria — для исследований, а Baldur’s Gate 3 — для длинного приключения. Что выберете вы и почему?',author:'Редакция NEXTPLAY',category:'Кооператив',seed:true},{id:'feedback',title:'Помогите сделать рекомендации точнее',body:'Какая рекомендация попала в ваш вкус, а какая совсем не подошла? Укажите выбранные настройки и причину — это поможет оценить алгоритм проекта.',author:'Редакция NEXTPLAY',category:'О проекте',seed:true}];
 function community(){return head('ОБСУЖДАЕМ ТО, ВО ЧТО ИГРАЕМ','Сообщество','Обсуждения и советы по играм')+`<div class="notice">В этой версии темы и ответы видны только на этом устройстве</div><div class="section-heading"><h2>Обсуждения</h2><button class="btn primary" data-action="new-topic">+ Новая тема</button></div>${[...state.topics,...seedTopics].map(t=>`<button class="topic" data-topic="${esc(t.id)}"><span class="topic-content"><span class="tag">${esc(t.category)}</span><h3>${esc(t.title)}</h3><p>${esc(t.author)} · ${t.seed?'Стартовая тема':'Локальная тема'}</p></span><span class="topic-count">${(state.replies[t.id]||[]).length} ↗</span></button>`).join('')}`;}
 function about(){return `<div class="report-entry"><a class="btn" href="#analysis">Датасет и модель ${icon('arrow-up-right')}</a></div>`+head('ИНДИВИДУАЛЬНЫЙ ПРОЕКТ · 10 КЛАСС','Выбирать проще, когда понимаешь почему.','NEXTPLAY исследует, как уменьшить время выбора игры с помощью объяснимых персональных рекомендаций.')+`<div class="about-columns"><div class="panel"><h3>Не ещё один общий рейтинг</h3><p>StopGame помогает читать обзоры, смотреть оценки и обсуждать игры. Наша точка приложения — конкретный игровой вечер: сколько есть времени, какой хочется темп и с кем планируется играть.</p><div class="step-line"><b>01</b><div><h3>Учитываем ограничения</h3><p>Время, режим, возрастной фильтр, бесплатность и слабый ПК.</p></div></div><div class="step-line"><b>02</b><div><h3>Считаем совпадения</h3><p>Настроение — 45 весовых единиц, жанры — 30, сходство с библиотекой — 25. Выраженность настроения задана редакцией по шкале, жанры сравниваются по пересечению, библиотека — по жанрам и характеру игр. Неиспользованные признаки исключаются из знаменателя.</p></div></div><div class="step-line"><b>03</b><div><h3>Объясняем выбор</h3><p>Показываем признаки, которые повлияли на подбор. Метод KNN добавляет сигнал от пяти наиболее похожих оценённых игр.</p></div></div></div><div class="panel"><h3>Честно о первой версии</h3><p>Сейчас в каталоге ${count(games.length)} игр. Это небольшой учебный набор, а не полный рейтинг самых популярных игр всех времён. Текущие чарты можно проверить в <a href="https://store.steampowered.com/charts/mostplayed" target="_blank" rel="noopener">Steam Charts</a>.</p><p style="margin-top:15px">Профиль, отзывы и форум работают локально. Вход через Steam доступен в версии с Java-сервером. Импорт также распознаёт выбранные файлы .acf, названия и Steam App ID.</p><p style="margin-top:15px">Обложки и видео получены со страниц Steam. Общий балл объединяет отзывы игроков Steam и оценку критиков. Источники и даты указаны в карточках. Права принадлежат правообладателям. Видео требуют интернета. Заметки редакции подготовлены для прототипа и не выдают себя за личный опыт прохождения.</p><p style="margin-top:15px">Возрастные метки — редакционные ориентиры по распространённым рейтингам, не юридическая классификация. Сверяйте официальный рейтинг для своего региона.</p><div class="inline-actions"><a class="btn small" href="https://stopgame.ru/games" target="_blank" rel="noopener">StopGame ↗</a><a class="btn small" href="https://partner.steamgames.com/doc/webapi/iplayerservice" target="_blank" rel="noopener">Steam API ↗</a></div></div></div>`;}
@@ -215,7 +217,7 @@ function modal(html){
   hls = null;
   $('#modal-body').innerHTML = html;
   const dialog = $('#modal');
-  const title = $('#daily-title') || $('#taste-title');
+  const title = $('#daily-title') || $('#taste-title') || $('#profile-edit-title');
   if (title) dialog.setAttribute('aria-labelledby', title.id);
   else dialog.removeAttribute('aria-labelledby');
   if (!dialog.open) dialog.showModal();
@@ -246,6 +248,19 @@ function openTasteSetup() {
 }
 function openDaily(prefs=state.prefs, noMatch=false) {
   modal(dailyForm(prefs, icon, noMatch));
+}
+function editProfile() {
+  modal(`<div class="modal-pad">
+    <h2 id="profile-edit-title">Изменить ник</h2>
+    <form id="profile-form" class="review-form">
+      <label class="field">Ник<input name="name" value="${esc(state.name)}" maxlength="32" required></label>
+      <label class="field">Пара слов о себе<textarea name="bio" maxlength="180">${esc(state.bio)}</textarea></label>
+      <div class="inline-actions"><button class="btn primary">Сохранить</button>
+      <button class="btn" type="button" data-action="close">Отмена</button></div>
+    </form></div>`);
+  const field=$('#profile-form input');
+  field.focus();
+  field.select();
 }
 async function submitDaily(form) {
   const prefs = dailyPreferences(new FormData(form), state.prefs);
@@ -289,6 +304,7 @@ document.addEventListener('click',async e=>{const t=e.target.closest('button,a')
   if(t.dataset.profileId){await changeAccount(()=>profileStore.switchLocal(t.dataset.profileId));return;}
   if(t.dataset.action==='steam-logout'){await changeAccount(signedInProfile,'steam');return;}
   if(t.dataset.action==='google-logout'){await changeAccount(signedInProfile,'google');return;}
+  if(t.dataset.action==='edit-profile'){editProfile();return;}
   if(t.dataset.action==='steam-library'){await importSteamLibrary(t);return;}
   if(t.dataset.demoId){
     const alreadyComparing=route==='discover';
@@ -324,6 +340,17 @@ document.addEventListener('submit',e=>{e.preventDefault();const f=e.target,d=new
   if(name) void changeAccount(()=>profileStore.create(name));
   return;
 }
+if(f.id==='profile-form'){
+  const name=d.get('name').trim();
+  if(!name){toast('Введите ник');return;}
+  state.name=name;
+  state.bio=d.get('bio').trim();
+  const saved=save();
+  closeModal();
+  render();
+  if(saved) toast('Ник сохранён');
+  return;
+}
 if(f.id==='taste-setup-form'){
   state.taste ??={};
   for(const [name,value] of d) if(name.startsWith('taste-')) {
@@ -337,7 +364,7 @@ if(f.id==='taste-setup-form'){
   go('discover');
   return;
 }
-if(f.id==='daily-form'){void submitDaily(f);return;}if(f.id==='quick-form'){state.prefs.time=Number(d.get('time'));state.prefs.mode=d.get('mode');save();go('discover');}if(f.id==='quiz-form'){pages.discover=1;quizCapture();save();render();toast('Подборка обновлена');}if(f.id==='profile-form'){const name=d.get('name').trim();if(!name){toast('Введите имя');return;}state.name=name;state.bio=d.get('bio').trim();if(save())toast('Профиль сохранён');render();}if(f.id==='review-form'){const text=d.get('text').trim();if(text.length<10){toast('Напишите хотя бы 10 символов');return;}const id=Number(f.dataset.id);state.reviews.unshift({id:crypto.randomUUID(),gameId:id,author:state.name,score:Number(d.get('score')),text,date:new Date().toISOString()});save();gameDetails(id);toast('Отзыв сохранён на устройстве');}if(f.id==='topic-form'){const title=d.get('title').trim(),body=d.get('body').trim();if(title.length<5||body.length<10){toast('Добавьте содержательный заголовок и описание');return;}state.topics.unshift({id:crypto.randomUUID(),title,body,category:d.get('category'),author:state.name});save();closeModal();render();toast('Тема создана на устройстве');}if(f.id==='reply-form'){const text=d.get('text').trim();if(text.length<3)return;const id=f.dataset.id;(state.replies[id]??=[]).push({author:state.name,text});save();topicDetails(id);render();}});
+if(f.id==='daily-form'){void submitDaily(f);return;}if(f.id==='quick-form'){state.prefs.time=Number(d.get('time'));state.prefs.mode=d.get('mode');save();go('discover');}if(f.id==='quiz-form'){pages.discover=1;quizCapture();save();render();toast('Подборка обновлена');}if(f.id==='review-form'){const text=d.get('text').trim();if(text.length<10){toast('Напишите хотя бы 10 символов');return;}const id=Number(f.dataset.id);state.reviews.unshift({id:crypto.randomUUID(),gameId:id,author:state.name,score:Number(d.get('score')),text,date:new Date().toISOString()});save();gameDetails(id);toast('Отзыв сохранён на устройстве');}if(f.id==='topic-form'){const title=d.get('title').trim(),body=d.get('body').trim();if(title.length<5||body.length<10){toast('Добавьте содержательный заголовок и описание');return;}state.topics.unshift({id:crypto.randomUUID(),title,body,category:d.get('category'),author:state.name});save();closeModal();render();toast('Тема создана на устройстве');}if(f.id==='reply-form'){const text=d.get('text').trim();if(text.length<3)return;const id=f.dataset.id;(state.replies[id]??=[]).push({author:state.name,text});save();topicDetails(id);render();}});
 document.addEventListener('input',e=>{const field=e.target.dataset.rankField;if(field){if(e.target.value===''||(e.target.type==='number'&&!e.target.validity.valid))return;const n=Number(e.target.value);if(!Number.isFinite(n))return;rankingFilters[field]=Math.max(Number(e.target.min),Math.min(Number(e.target.max),Math.round(n)));if(field==='from'&&rankingFilters.from>rankingFilters.to)rankingFilters.to=rankingFilters.from;if(field==='to'&&rankingFilters.to<rankingFilters.from)rankingFilters.from=rankingFilters.to;if(field==='minRating'&&rankingFilters.minRating>rankingFilters.maxRating)rankingFilters.maxRating=rankingFilters.minRating;if(field==='maxRating'&&rankingFilters.maxRating<rankingFilters.minRating)rankingFilters.minRating=rankingFilters.maxRating;if(['from','to'].includes(field))rankingFilters.preset='custom';refreshRankings();}if(e.target.id==='review-threshold'){rankingFilters.minReviews=reviewSteps[Number(e.target.value)];$('#review-threshold-label').textContent=rankingFilters.minReviews?'Не менее '+rankingFilters.minReviews.toLocaleString('ru-RU'):'Любое количество';refreshRankings();}if(e.target.id==='catalog-search'){pages.catalog=1;const start=e.target.selectionStart;query=e.target.value;render();const input=$('#catalog-search');input.focus();input.setSelectionRange(start,start);}if(e.target.id==='global-search'){pages.catalog=1;query=e.target.value;genre='';category='all';if(route!=='catalog')go('catalog');else render();}});
 document.addEventListener('change',async e=>{const field=e.target.dataset.rankField;if(field&&e.target.type==='number'){if(e.target.value!==''&&Number.isFinite(Number(e.target.value))){rankingFilters[field]=Math.max(Number(e.target.min),Math.min(Number(e.target.max),Math.round(Number(e.target.value))));if(field==='from'&&rankingFilters.from>rankingFilters.to)rankingFilters.to=rankingFilters.from;if(field==='to'&&rankingFilters.to<rankingFilters.from)rankingFilters.from=rankingFilters.to;if(field==='minRating'&&rankingFilters.minRating>rankingFilters.maxRating)rankingFilters.maxRating=rankingFilters.minRating;if(field==='maxRating'&&rankingFilters.maxRating<rankingFilters.minRating)rankingFilters.minRating=rankingFilters.maxRating;if(['from','to'].includes(field))rankingFilters.preset='custom';}refreshRankings();}if(e.target.id==='rank-genre'){rankingFilters.genre=e.target.value;refreshRankings();}if(e.target.id==='rank-sort'){rankingFilters.sort=e.target.value;refreshRankings();}if(e.target.hasAttribute('data-import-id')){const n=document.querySelectorAll('[data-import-id]:checked').length;const b=$('[data-action="confirm-import"]');if(b){b.textContent='Добавить выбранные ('+n+')';b.disabled=!n;}}if(e.target.id==='genre-filter'){pages.catalog=1;genre=e.target.value;render();}if(e.target.id==='category-filter'){pages.catalog=1;category=e.target.value;render();}if(e.target.id==='steam-files'){const files=[...e.target.files];if(files.length>2000||files.some(f=>f.size>1000000)){toast('Выберите не более 2000 файлов, каждый меньше 1 МБ');return;}try{const results=await Promise.all(files.map(async f=>parseImport(await f.text(),games)));const all=results.flatMap(r=>r.ids),ids=[...new Set(all)];showImportResults({ids,unknown:results.flatMap(r=>r.unknown),ambiguous:results.flatMap(r=>r.ambiguous),duplicates:results.reduce((n,r)=>n+r.duplicates,0)+all.length-ids.length,processed:results.reduce((n,r)=>n+r.processed,0)});}catch{toast('Не удалось прочитать файлы');}}if(e.target.id==='restore-file'){const file=e.target.files[0];if(!file)return;try{if(file.size>5000000)throw Error();const data=JSON.parse(await file.text());if(!validBackup(data))throw Error();modal(`<div class="modal-pad"><h2>Восстановить профиль?</h2><p>Профиль «${esc(data.profile.name)}» заменит текущие данные на этом устройстве. В нём ${data.profile.owned.length} игр, ${data.profile.reviews.length} отзывов и ${data.profile.topics.length} тем.</p><button class="btn primary" id="confirm-restore">Заменить текущий профиль</button><button class="btn" data-action="close">Отмена</button></div>`);$('#confirm-restore').onclick=()=>{state=data.profile;save();closeModal();render();toast('Профиль восстановлен');};}catch{toast('Файл не является корректной резервной копией NEXTPLAY');}}});
 function validBackup(d){const p=d?.profile,idset=new Set(games.map(g=>g.id)),str=(x,n)=>typeof x==='string'&&x.length<=n;if(d?.format!=='nextplay-v1'||!p||!str(p.name,32)||!p.name.trim()||!str(p.bio,180))return false;for(const k of ['owned','wishlist'])if(!Array.isArray(p[k])||p[k].length>idset.size||p[k].some(x=>!idset.has(x)))return false;if(!Array.isArray(p.reviews)||p.reviews.length>1000||p.reviews.some(r=>!r||!idset.has(r.gameId)||!str(r.id,80)||!str(r.author,32)||!str(r.text,1500)||!Number.isInteger(r.score)||r.score<1||r.score>10||!Number.isFinite(Date.parse(r.date))))return false;if(!Array.isArray(p.topics)||p.topics.length>1000||p.topics.some(t=>!t||!str(t.id,80)||!str(t.title,100)||!str(t.body,2000)||!str(t.author,32)||!str(t.category,40)))return false;if(!p.replies||typeof p.replies!=='object'||Array.isArray(p.replies)||Object.keys(p.replies).some(k=>['__proto__','constructor','prototype'].includes(k)||!Array.isArray(p.replies[k])||p.replies[k].some(r=>!r||!str(r.author,32)||!str(r.text,1500))))return false;const pref=p.prefs;return pref&&['',...Object.keys(moods)].includes(pref.mood)&&[0,20,30,60,90].includes(pref.time)&&['','solo','friends'].includes(pref.mode)&&['any','low'].includes(pref.hardware)&&[7,12,16,99].includes(pref.age)&&typeof pref.free==='boolean'&&typeof pref.hideOwned==='boolean'&&Array.isArray(pref.genres)&&pref.genres.every(g=>genres.includes(g));}
@@ -359,18 +386,19 @@ try {
     readCatalogFile('./bulk-catalog.json').catch(() => null),
   ]);
   games = assembleCatalog(steamCatalog, snapshot, currentYear);
+  const callback=new URL(location.href);
+  const steamResult=callback.searchParams.get('steam');
+  const googleResult=callback.searchParams.get('google');
   if (hasJavaServer) {
     const [steamSession, googleSession]=await Promise.allSettled([
       steamRequest('session',{signal:AbortSignal.timeout(2500)}),
-      googleRequest('session',{signal:AbortSignal.timeout(2500)}),
+      googleRequest('session',{signal:AbortSignal.timeout(googleResult==='connected' ? 10000 : 4500)}),
     ]);
     if (steamSession.status==='fulfilled') steam={available:true,...steamSession.value};
     if (googleSession.status==='fulfilled') google={available:true,...googleSession.value};
     if (steam.steamId || google.subject) state=signedInProfile() || state;
   }
-  const callback=new URL(location.href);
-  const steamResult=callback.searchParams.get('steam');
-  const googleResult=callback.searchParams.get('google');
+  googleStatus=googleResult==='connected' && !google.subject ? 'session' : googleResult || '';
   if (steamResult || googleResult) {
     callback.searchParams.delete('steam');
     callback.searchParams.delete('google');
@@ -379,8 +407,10 @@ try {
   render();
   if (steamResult === 'connected' && steam.steamId) toast('Вход через Steam выполнен.');
   if (steamResult === 'error') toast('Steam не подтвердил вход. Попробуй ещё раз.');
-  if (googleResult === 'connected' && google.subject) toast('Вход через Google выполнен.');
-  if (googleResult === 'error') toast('Google не подтвердил вход. Попробуй ещё раз.');
+  if (googleResult === 'connected' && google.subject) {
+    toast('Вход через Google выполнен.');
+    if (state.name==='Игрок Google') editProfile();
+  }
   if (!profileStore.available) toast('Хранилище недоступно. Изменения могут не сохраниться.');
   if (!snapshot) toast('Открыта основная подборка. Расширенный каталог пока недоступен.');
   if (route==='home' && state.daily?.day !== localDay()) openDaily();
