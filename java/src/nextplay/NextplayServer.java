@@ -34,11 +34,13 @@ public final class NextplayServer {
     private final RecommendationEngine engine;
     private final int catalogSize;
     private final SteamAccounts steam;
+    private final GoogleAccounts google;
 
-    private NextplayServer(List<Game> catalog, SteamAccounts steam) {
+    private NextplayServer(List<Game> catalog, SteamAccounts steam, GoogleAccounts google) {
         engine = new RecommendationEngine(catalog);
         catalogSize = catalog.size();
         this.steam = steam;
+        this.google = google;
     }
 
     public static void main(String[] args) throws IOException {
@@ -53,7 +55,9 @@ public final class NextplayServer {
         SteamAccounts steam = publicUrl == null ? null : new SteamAccounts(publicUrl,
             System.getenv().getOrDefault("STEAM_WEB_API_KEY", "").strip(),
             System.getenv("NEXTPLAY_STEAM_SESSION_SECRET"));
-        NextplayServer app = new NextplayServer(readCatalog(), steam);
+        GoogleAccounts google = GoogleAccounts.configured(publicUrl, System.getenv("GOOGLE_CLIENT_ID"),
+            System.getenv("GOOGLE_CLIENT_SECRET"), System.getenv("NEXTPLAY_STEAM_SESSION_SECRET"));
+        NextplayServer app = new NextplayServer(readCatalog(), steam, google);
         server.setExecutor(Executors.newFixedThreadPool(Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors()))));
         server.createContext("/", app::handle);
         server.start();
@@ -77,6 +81,14 @@ public final class NextplayServer {
         try (exchange) {
             String path = exchange.getRequestURI().getPath();
             String method = exchange.getRequestMethod();
+            if (path.startsWith("/api/google/")) {
+                if (google != null) google.handle(exchange);
+                else {
+                    exchange.getResponseHeaders().set("Cache-Control", "no-store");
+                    json(exchange, 503, "{\"error\":\"google_not_configured\"}");
+                }
+                return;
+            }
             if (path.startsWith("/api/steam/")) {
                 if (steam == null) {
                     exchange.getResponseHeaders().set("Cache-Control", "no-store");

@@ -1,9 +1,16 @@
 const accountsKey = 'nextplay-local-accounts-v1';
 const legacyKey = 'nextplay-profile-v1';
 const demos = [
-  {id:'demo-story', name:'Демо · Сюжет', mood:'story', genres:['RPG','Приключения'], taste:{292030:1,1086940:1,730:-1}},
-  {id:'demo-coop', name:'Демо · Кооператив', mood:'social', genres:['Песочница'], taste:{620:1,105600:1,367520:-1}},
+  {id:'demo-story', label:'Сюжет', note:'Ролевые игры и приключения в одиночку', icon:'book-open',
+    prefs:{mood:'story',genres:['RPG','Приключения'],mode:'solo'}, taste:{292030:1,1086940:1,730:-1}},
+  {id:'demo-coop', label:'Кооператив', note:'Песочницы и головоломки с друзьями', icon:'users',
+    prefs:{mood:'social',genres:['Песочница','Головоломка'],mode:'friends'}, taste:{620:1,105600:1,367520:-1}},
+  {id:'demo-relax', label:'Отдых', note:'Уютные симуляторы и короткие сессии', icon:'leaf',
+    prefs:{mood:'relax',genres:['Симулятор','Песочница'],mode:'solo',time:30}, taste:{413150:1,1868140:1,1245620:-1}},
+  {id:'demo-challenge', label:'Вызов', note:'Сложный экшен и рогалики', icon:'swords',
+    prefs:{mood:'challenge',genres:['Экшен'],mode:'solo'}, taste:{1245620:1,1145360:1,367520:1,413150:-1}},
 ];
+const demoById = new Map(demos.map(demo => [demo.id, demo]));
 
 export function profiles(storage, fresh) {
   let local = {active:'guest', ids:[]};
@@ -25,13 +32,21 @@ export function profiles(storage, fresh) {
   const saved = read(accountsKey);
   if (saved && Array.isArray(saved.ids)) {
     local.ids = [...new Set(saved.ids.filter(id => typeof id === 'string'
-      && (/^local-[0-9a-f-]{36}$/.test(id) || demos.some(demo => demo.id === id))))];
+      && /^local-[0-9a-f-]{36}$/.test(id)))];
     if (local.ids.includes(saved.active)) local.active = saved.active;
   }
 
   function load(id) {
     if (cache.has(id)) return cache.get(id);
     const blank = fresh();
+    const demo = demoById.get(id);
+    if (demo) {
+      blank.name = 'Демо · ' + demo.label;
+      blank.bio = demo.note;
+      blank.taste = {...demo.taste};
+      blank.prefs = {...blank.prefs, ...demo.prefs, genres:[...demo.prefs.genres]};
+    }
+    if (id.startsWith('google-')) blank.name = 'Игрок Google';
     const savedProfile = read(storedKey(id));
     const profile = savedProfile && typeof savedProfile.name === 'string' && savedProfile.name.trim()
       ? {...blank, ...savedProfile, prefs:{...blank.prefs, ...savedProfile.prefs}}
@@ -52,11 +67,16 @@ export function profiles(storage, fresh) {
   return {
     get current() { return load(key); },
     get id() { return key; },
+    get isDemo() { return demoById.has(key); },
     get available() { return available; },
-    get hasDemos() { return demos.every(demo => local.ids.includes(demo.id)); },
     list() { return ['guest', ...local.ids].map(id => ({id, name:load(id).name})); },
     save(profile) { cache.set(key, profile); return write(storedKey(key), profile); },
     switchLocal,
+    previewDemo(id) {
+      if (!demoById.has(id)) return null;
+      key = id;
+      return load(id);
+    },
     create(name) {
       const id = 'local-' + crypto.randomUUID();
       const profile = {...fresh(), name};
@@ -65,21 +85,14 @@ export function profiles(storage, fresh) {
       local.ids.push(id);
       return switchLocal(id);
     },
-    addDemos() {
-      for (const demo of demos) {
-        if (local.ids.includes(demo.id)) continue;
-        const blank = fresh();
-        const profile = {...blank, name:demo.name, taste:{...demo.taste},
-          prefs:{...blank.prefs, mood:demo.mood, genres:[...demo.genres], mode:demo.mood==='social' ? 'friends' : ''}};
-        cache.set(demo.id, profile);
-        write(storedKey(demo.id), profile);
-        local.ids.push(demo.id);
-      }
-      return switchLocal(demos[0].id);
-    },
     connect(steamId) {
       if (!/^[0-9]{17}$/.test(steamId)) return null;
       key = 'steam-' + steamId;
+      return load(key);
+    },
+    connectGoogle(subject) {
+      if (!/^[0-9a-f]{64}$/.test(subject)) return null;
+      key = 'google-' + subject;
       return load(key);
     },
     disconnect() { return switchLocal(local.active); },
@@ -97,7 +110,23 @@ export async function steamRequest(action, options = {}) {
   return response.json();
 }
 
-export function accountsPanel({profileStore, steam, esc, icon}) {
+export async function googleRequest(action, options = {}) {
+  const response = await fetch('/api/google/' + action, {
+    cache:'no-store', signal:AbortSignal.timeout(8000), ...options,
+  });
+  if (!response.ok) throw new Error('google_unavailable');
+  return response.json();
+}
+
+export function demoPanel(profileStore, icon) {
+  return `<section class="panel demo-panel" aria-labelledby="demo-title"><div class="demo-title">
+    <h2 id="demo-title">Попробуй разные подборки</h2><p>Выбери демо-профиль, чтобы увидеть его рекомендации.</p>
+    ${profileStore.isDemo ? '<button type="button" class="text-button" data-action="exit-demo">Вернуться к моему профилю</button>' : ''}</div>
+    <div class="demo-choices">${demos.map(demo => `<button type="button" class="demo-choice" data-demo-id="${demo.id}" aria-pressed="${profileStore.id === demo.id}">
+      ${icon(demo.icon)}<span><strong>${demo.label}</strong><small>${demo.note}</small></span></button>`).join('')}</div></section>`;
+}
+
+export function accountsPanel({profileStore, steam, google, esc, icon}) {
   const activeSteam = Boolean(steam.steamId);
   const localRows = profileStore.list().map(({id, name}) => {
     const selected = id === profileStore.id;
@@ -120,11 +149,15 @@ export function accountsPanel({profileStore, steam, esc, icon}) {
     steamActions = '<p>Вход через Steam доступен в версии с Java-сервером.</p>'
       + '<button class="btn small" data-action="import">Импортировать файлы или список игр</button>';
   }
+  const googleActions = google.subject
+    ? '<p>Вход выполнен</p><button class="btn small" data-action="google-logout">Выйти из Google</button>'
+    : google.available
+      ? '<a class="btn primary" href="/api/google/login">Войти через Google ' + icon('arrow-up-right') + '</a><p class="info-note">При первом входе создаётся профиль.</p>'
+      : '<p class="info-note">Вход станет доступен после настройки Google.</p>';
   return '<section class="panel accounts-panel"><div class="account-list"><h2>Профили</h2>'
     + '<ul class="profile-options">' + localRows + '</ul>'
     + '<form id="new-profile-form" class="new-profile-form"><label class="field">Имя нового профиля'
     + '<input name="name" maxlength="32" required></label><button class="btn small">Создать</button></form>'
-    + (profileStore.hasDemos ? '' : '<button type="button" class="text-button" data-action="demo-profiles">Добавить два демо-профиля</button>') + '</div>'
-    + '<div class="steam-account"><h2>Steam</h2>' + steamActions
+    + '</div><div class="steam-account"><section><h2>Google</h2>' + googleActions + '</section><section><h2>Steam</h2>' + steamActions + '</section>'
     + '<p class="info-note">Коллекции, оценки и анкеты профилей хранятся в этом браузере.</p></div></section>';
 }

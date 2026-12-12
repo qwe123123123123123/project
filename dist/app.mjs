@@ -7,7 +7,7 @@ import {getRecommendations, hasJavaServer} from './recommendation-api.mjs';
 import {tasteSignals} from './taste.mjs';
 import {pageOf, pageControls} from './pager.mjs';
 import {genres,moods,defaultPrefs,suggestGames} from './engine.mjs';
-import {accountsPanel, profiles, steamRequest} from './profiles.mjs';
+import {accountsPanel, demoPanel, googleRequest, profiles, steamRequest} from './profiles.mjs';
 import {reportMarkup} from './model-report.mjs';
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let rankingFilters={...defaultRanking};
@@ -17,6 +17,7 @@ const fresh=()=>({name:'Игрок',bio:'Люблю находить новые 
 const profileStore=profiles({getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)},fresh);
 let state=profileStore.current;
 let steam={available:false, libraryAvailable:false, steamId:null}, changingAccount=false;
+let google={available:false, subject:null};
 let modelReport;
 let games=[],route='home',query='',genre='',category='all',libraryTab='wishlist',hls,installPrompt,importPending=[];
 const icon=name=>`<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="icons.svg#${name}"></use></svg>`;
@@ -30,25 +31,39 @@ function save(){
   return false;
 }
 
-async function changeAccount(action) {
+function showProfile(next, page='profile') {
+  if (!next) return;
+  state=next;
+  importPending=[];
+  libraryTab='wishlist';
+  pages.discover=pages.library=1;
+  closeModal();
+  if (!profileStore.available) toast('Этот браузер не смог сохранить профиль.');
+  go(page);
+}
+
+function signedInProfile() {
+  if (google.subject) return profileStore.connectGoogle(google.subject);
+  if (steam.steamId) return profileStore.connect(steam.steamId);
+  return profileStore.disconnect();
+}
+
+async function changeAccount(action, provider='all') {
   if (changingAccount) return;
   changingAccount=true;
   try {
-    if (steam.steamId) {
+    if (steam.steamId && (provider==='all' || provider==='steam')) {
       await steamRequest('logout',{method:'POST'});
       steam={...steam,steamId:null};
     }
-    const next=action();
-    if (!next) return;
-    state=next;
-    importPending=[];
-    libraryTab='wishlist';
-    pages.discover=pages.library=1;
-    closeModal();
-    if (!profileStore.available) toast('Этот браузер не смог сохранить профиль.');
-    go('profile');
+    if (google.subject && (provider==='all' || provider==='google')) {
+      await googleRequest('logout',{method:'POST'});
+      google={...google,subject:null};
+    }
+    showProfile(action());
   } catch {
-    toast('Не удалось выйти из Steam. Попробуй ещё раз.');
+    showProfile(signedInProfile());
+    toast('Не удалось переключить профиль. Попробуй ещё раз.');
   } finally { changingAccount=false; }
 }
 
@@ -159,9 +174,9 @@ function home() {
 }
 function catalog(){const filtered=games.filter(g=>(!query||[g.title,...g.aliases].join(' ').toLowerCase().includes(query.toLowerCase()))&&(!genre||g.genres.includes(genre))&&(category!=='free'||g.free)&&(category!=='low'||g.hardware==='low')&&(category!=='online'||g.modes.some(m=>m!=='solo')));return head('20 ИГР · БЕЗ БЕСКОНЕЧНОГО СКРОЛЛА','Каталог игр',`${games.length} игр: от сетевых шутеров до спокойных симуляторов`)+`<div class="filters"><input id="catalog-search" value="${esc(query)}" placeholder="Поиск по названию" aria-label="Поиск в каталоге"><select id="genre-filter" aria-label="Жанр"><option value="">Все жанры</option>${genres.map(g=>`<option ${genre===g?'selected':''}>${g}</option>`).join('')}</select><select id="category-filter" aria-label="Подборка"><option value="all">Все игры</option><option value="free" ${category==='free'?'selected':''}>Бесплатные</option><option value="low" ${category==='low'?'selected':''}>Для слабого ПК</option><option value="online" ${category==='online'?'selected':''}>С друзьями</option></select></div><p class="info-note" style="margin:0 0 15px">Найдено ${count(filtered.length)} из ${count(games.length)}</p>${displayGrid(filtered, 'catalog', empty('Такой игры пока нет','Попробуй другое название или сбрось фильтры.','reset-filters','Сбросить фильтры'))}`;}
 function selectOptions(options,value){return options.map(([v,t])=>`<option value="${v}" ${String(v)===String(value)?'selected':''}>${t}</option>`).join('');}
-function discover(){const p=state.prefs;return head('ТВОЙ ВКУС + ТВОЙ СЕГОДНЯШНИЙ ДЕНЬ','Подбор игр','Укажи предпочтения — получи подборку с объяснениями')+`<div class="quiz-layout"><form id="quiz-form" class="panel quiz-panel"><h3>Настройки подбора</h3><p class="info-note">Подбор учится на избранном, оценках в отзывах и твоих ответах под играми.</p>${Object.keys(state.taste ?? {}).length ? '<button type="button" class="text-button" data-action="clear-taste">Сбросить оценки подбора</button>' : ''}<button type="button" class="btn small taste-setup" data-action="taste-setup">Оценить знакомые игры</button><label class="field">Чего хочется?<select name="mood">${selectOptions([['','Любое настроение'],...Object.entries(moods)],p.mood)}</select></label><div class="form-grid"><label class="field">Времени на сессию<select name="time">${selectOptions([[0,'Без ограничений'],[20,'До 20 минут'],[30,'До 30 минут'],[60,'До часа'],[90,'До полутора часов']],p.time)}</select></label><label class="field">С кем играем?<select name="mode">${selectOptions([['','Неважно'],['solo','Один'],['friends','С друзьями']],p.mode)}</select></label><label class="field">Компьютер<select name="hardware">${selectOptions([['any','Любой'],['low','Слабый ПК']],p.hardware)}</select></label><label class="field">Возрастной фильтр<select name="age">${selectOptions([[99,'Все игры'],[16,'До 16+'],[12,'До 12+'],[7,'До 7+']],p.age)}</select></label></div><div class="field">Любимые жанры<div class="chips">${genres.map(g=>`<button type="button" class="chip ${p.genres.includes(g)?'active':''}" data-prefgenre="${g}" aria-pressed="${p.genres.includes(g)}">${g}</button>`).join('')}</div></div><label class="check"><input type="checkbox" name="free" ${p.free?'checked':''}>Только бесплатные</label><label class="check" style="margin-top:13px"><input type="checkbox" name="hideOwned" ${p.hideOwned?'checked':''}>Скрыть игры из моей библиотеки</label><button class="btn primary">Показать подборку</button><button type="button" class="text-button" data-action="reset-prefs">Сбросить настройки</button><p class="info-note">Длительность сессии и требования к ПК — ориентиры редакции. Точные системные требования смотрите в Steam.</p></form><div id="discover-results" class="quiz-results" aria-busy="${hasJavaServer}">${hasJavaServer ? '<p role="status">Подбираем игры…</p>' : discoverResults(suggestGames(games,recommendationPrefs(p),state.owned))}</div></div>`;}
+function discover(){const p=state.prefs;return head('ТВОЙ ВКУС + ТВОЙ СЕГОДНЯШНИЙ ДЕНЬ','Подбор игр','Укажи предпочтения — получи подборку с объяснениями')+demoPanel(profileStore,icon)+`<div class="quiz-layout${profileStore.isDemo?' demo-active':''}"><form id="quiz-form" class="panel quiz-panel"><h3>Настройки подбора</h3><p class="info-note">Подбор учится на избранном, оценках в отзывах и твоих ответах под играми.</p>${Object.keys(state.taste ?? {}).length ? '<button type="button" class="text-button" data-action="clear-taste">Сбросить оценки подбора</button>' : ''}<button type="button" class="btn small taste-setup" data-action="taste-setup">Оценить знакомые игры</button><label class="field">Чего хочется?<select name="mood">${selectOptions([['','Любое настроение'],...Object.entries(moods)],p.mood)}</select></label><div class="form-grid"><label class="field">Времени на сессию<select name="time">${selectOptions([[0,'Без ограничений'],[20,'До 20 минут'],[30,'До 30 минут'],[60,'До часа'],[90,'До полутора часов']],p.time)}</select></label><label class="field">С кем играем?<select name="mode">${selectOptions([['','Неважно'],['solo','Один'],['friends','С друзьями']],p.mode)}</select></label><label class="field">Компьютер<select name="hardware">${selectOptions([['any','Любой'],['low','Слабый ПК']],p.hardware)}</select></label><label class="field">Возрастной фильтр<select name="age">${selectOptions([[99,'Все игры'],[16,'До 16+'],[12,'До 12+'],[7,'До 7+']],p.age)}</select></label></div><div class="field">Любимые жанры<div class="chips">${genres.map(g=>`<button type="button" class="chip ${p.genres.includes(g)?'active':''}" data-prefgenre="${g}" aria-pressed="${p.genres.includes(g)}">${g}</button>`).join('')}</div></div><label class="check"><input type="checkbox" name="free" ${p.free?'checked':''}>Только бесплатные</label><label class="check" style="margin-top:13px"><input type="checkbox" name="hideOwned" ${p.hideOwned?'checked':''}>Скрыть игры из моей библиотеки</label><button class="btn primary">Показать подборку</button><button type="button" class="text-button" data-action="reset-prefs">Сбросить настройки</button><p class="info-note">Длительность сессии и требования к ПК — ориентиры редакции. Точные системные требования смотрите в Steam.</p></form><div id="discover-results" class="quiz-results" aria-busy="${hasJavaServer}">${hasJavaServer ? '<p role="status">Подбираем игры…</p>' : discoverResults(suggestGames(games,recommendationPrefs(p),state.owned))}</div></div>`;}
 function discoverResults({games:results, approximate}) {
-  return `<div class="result-head"><h3>${approximate ? 'Ближайшие варианты' : 'Подходящие игры'}</h3><span>${results.length} ${results.length===1?'игра':'игр'}</span></div>${approximate ? '<div class="fit-note"><p>На карточках указано, какие условия отличаются от выбранных.</p></div>' : ''}${displayGrid(results, 'discover', empty('Нет игр с такой ценой и возрастом','Измени ограничения цены или возраста, чтобы продолжить.','reset-prefs','Сбросить ограничения'), true)}<p class="info-note">Процент — индекс совпадения по настроению, жанрам и библиотеке, а не вероятность, что игра понравится. Общую оценку игры он не заменяет. <a href="#about" class="lime">Как устроен подбор ↗</a></p>`;
+  return `<div class="result-head"><h3>${profileStore.isDemo ? esc(state.name) : approximate ? 'Ближайшие варианты' : 'Подходящие игры'}</h3><span>${results.length} ${results.length===1?'игра':'игр'}</span></div>${approximate ? '<div class="fit-note"><p>На карточках указано, какие условия отличаются от выбранных.</p></div>' : ''}${displayGrid(results, 'discover', empty('Нет игр с такой ценой и возрастом','Измени ограничения цены или возраста, чтобы продолжить.','reset-prefs','Сбросить ограничения'), true)}<p class="info-note">Процент — индекс совпадения по настроению, жанрам и библиотеке, а не вероятность, что игра понравится. Общую оценку игры он не заменяет. <a href="#about" class="lime">Как устроен подбор ↗</a></p>`;
 }
 
 async function loadDiscoverResults(target) {
@@ -172,7 +187,7 @@ async function loadDiscoverResults(target) {
 }
 
 function library(){const ids=state[libraryTab],list=games.filter(g=>ids.includes(g.id));return head('ЛИЧНАЯ КОЛЛЕКЦИЯ','Моя библиотека','Игры, которые уже есть, и планы на потом')+`<div class="section-heading"><div class="chips"><button class="chip ${libraryTab==='wishlist'?'active':''}" data-library="wishlist">Хочу поиграть · ${state.wishlist.length}</button><button class="chip ${libraryTab==='owned'?'active':''}" data-library="owned">Уже есть · ${state.owned.length}</button></div><button class="btn small" data-action="import">+ Импорт</button></div>${displayGrid(list, 'library', empty('Здесь начинается твоя коллекция',libraryTab==='owned'?'Импортируй список или отметь «Уже есть» в карточке игры.':'Сохрани первую игру из каталога.','catalog','Открыть каталог'))}<p class="info-note">Резервная копия коллекции — в профиле</p>`;}
-function profile(){const counts=genres.map(g=>[g,games.filter(x=>state.owned.includes(x.id)&&x.genres.includes(g)).length]).filter(x=>x[1]).sort((a,b)=>b[1]-a[1]);return `<div class="profile-hero"><span class="avatar">${esc(state.name[0].toUpperCase())}</span><div><h1>${esc(state.name)}</h1><p>${esc(state.bio)}</p></div><button class="btn small" data-action="import">+ Добавить игры</button></div>${accountsPanel({profileStore,steam,esc,icon})}<div class="stats"><div class="stat"><b>${state.owned.length}</b><span>Игр в библиотеке</span></div><div class="stat"><b>${state.wishlist.length}</b><span>Хочу попробовать</span></div><div class="stat"><b>${state.reviews.length}</b><span>Моих отзывов</span></div></div><div class="profile-columns"><form id="profile-form" class="panel"><h3>Знакомимся ближе</h3><label class="field">Как тебя называть?<input name="name" value="${esc(state.name)}" maxlength="32" required></label><label class="field" style="margin-top:17px">Пара слов о себе<textarea name="bio" maxlength="180">${esc(state.bio)}</textarea></label><button class="btn primary">Сохранить профиль</button><p class="info-note">Сохраняется на этом устройстве</p></form><div class="panel"><h3>Жанры в библиотеке</h3>${counts.length?counts.map(([g,n])=>`<div class="taste-line"><span>${g}</span><span>${n} игр</span></div><div class="taste-bar"><i style="width:${n/state.owned.length*100}%"></i></div>`).join(''):'<p>Импортируй библиотеку, и здесь появятся твои любимые жанры.</p>'}<div class="inline-actions"><button class="btn small" data-action="export">↓ Скачать профиль</button><label class="btn small file-picker">↑ Восстановить<input type="file" id="restore-file" accept="application/json,.json" aria-label="Восстановить профиль из файла"></label></div><p class="info-note">Резервная копия содержит коллекцию, настройки, отзывы и обсуждения. Веб-версия и приложение хранят профили отдельно.</p></div></div>`;}
+function profile(){const counts=genres.map(g=>[g,games.filter(x=>state.owned.includes(x.id)&&x.genres.includes(g)).length]).filter(x=>x[1]).sort((a,b)=>b[1]-a[1]);return `<div class="profile-hero"><span class="avatar">${esc(state.name[0].toUpperCase())}</span><div><h1>${esc(state.name)}</h1><p>${esc(state.bio)}</p></div><button class="btn small" data-action="import">+ Добавить игры</button></div>${accountsPanel({profileStore,steam,google,esc,icon})}${demoPanel(profileStore,icon)}<div class="stats"><div class="stat"><b>${state.owned.length}</b><span>Игр в библиотеке</span></div><div class="stat"><b>${state.wishlist.length}</b><span>Хочу попробовать</span></div><div class="stat"><b>${state.reviews.length}</b><span>Моих отзывов</span></div></div><div class="profile-columns"><form id="profile-form" class="panel"><h3>Знакомимся ближе</h3><label class="field">Как тебя называть?<input name="name" value="${esc(state.name)}" maxlength="32" required></label><label class="field" style="margin-top:17px">Пара слов о себе<textarea name="bio" maxlength="180">${esc(state.bio)}</textarea></label><button class="btn primary">Сохранить профиль</button><p class="info-note">Сохраняется на этом устройстве</p></form><div class="panel"><h3>Жанры в библиотеке</h3>${counts.length?counts.map(([g,n])=>`<div class="taste-line"><span>${g}</span><span>${n} игр</span></div><div class="taste-bar"><i style="width:${n/state.owned.length*100}%"></i></div>`).join(''):'<p>Импортируй библиотеку, и здесь появятся твои любимые жанры.</p>'}<div class="inline-actions"><button class="btn small" data-action="export">↓ Скачать профиль</button><label class="btn small file-picker">↑ Восстановить<input type="file" id="restore-file" accept="application/json,.json" aria-label="Восстановить профиль из файла"></label></div><p class="info-note">Резервная копия содержит коллекцию, настройки, отзывы и обсуждения. Веб-версия и приложение хранят профили отдельно.</p></div></div>`;}
 const seedTopics=[{id:'welcome',title:'Во что поиграть после тяжёлого дня?',body:'Какие игры вы выбираете, когда не хочется соревноваться или учить сложные правила? Поделитесь своими вариантами.',author:'Редакция NEXTPLAY',category:'Советы',seed:true},{id:'coop',title:'Ищем идеальный кооператив на двоих',body:'Portal 2 — для совместных головоломок, Terraria — для исследований, а Baldur’s Gate 3 — для длинного приключения. Что выберете вы и почему?',author:'Редакция NEXTPLAY',category:'Кооператив',seed:true},{id:'feedback',title:'Помогите сделать рекомендации точнее',body:'Какая рекомендация попала в ваш вкус, а какая совсем не подошла? Укажите выбранные настройки и причину — это поможет оценить алгоритм проекта.',author:'Редакция NEXTPLAY',category:'О проекте',seed:true}];
 function community(){return head('ОБСУЖДАЕМ ТО, ВО ЧТО ИГРАЕМ','Сообщество','Обсуждения и советы по играм')+`<div class="notice">В этой версии темы и ответы видны только на этом устройстве</div><div class="section-heading"><h2>Обсуждения</h2><button class="btn primary" data-action="new-topic">+ Новая тема</button></div>${[...state.topics,...seedTopics].map(t=>`<button class="topic" data-topic="${esc(t.id)}"><span class="topic-content"><span class="tag">${esc(t.category)}</span><h3>${esc(t.title)}</h3><p>${esc(t.author)} · ${t.seed?'Стартовая тема':'Локальная тема'}</p></span><span class="topic-count">${(state.replies[t.id]||[]).length} ↗</span></button>`).join('')}`;}
 function about(){return `<div class="report-entry"><a class="btn" href="#analysis">Датасет и модель ${icon('arrow-up-right')}</a></div>`+head('ИНДИВИДУАЛЬНЫЙ ПРОЕКТ · 10 КЛАСС','Выбирать проще, когда понимаешь почему.','NEXTPLAY исследует, как уменьшить время выбора игры с помощью объяснимых персональных рекомендаций.')+`<div class="about-columns"><div class="panel"><h3>Не ещё один общий рейтинг</h3><p>StopGame помогает читать обзоры, смотреть оценки и обсуждать игры. Наша точка приложения — конкретный игровой вечер: сколько есть времени, какой хочется темп и с кем планируется играть.</p><div class="step-line"><b>01</b><div><h3>Учитываем ограничения</h3><p>Время, режим, возрастной фильтр, бесплатность и слабый ПК.</p></div></div><div class="step-line"><b>02</b><div><h3>Считаем совпадения</h3><p>Настроение — 45 весовых единиц, жанры — 30, сходство с библиотекой — 25. Выраженность настроения задана редакцией по шкале, жанры сравниваются по пересечению, библиотека — по жанрам и характеру игр. Неиспользованные признаки исключаются из знаменателя.</p></div></div><div class="step-line"><b>03</b><div><h3>Объясняем выбор</h3><p>Показываем признаки, которые повлияли на подбор. Метод KNN добавляет сигнал от пяти наиболее похожих оценённых игр.</p></div></div></div><div class="panel"><h3>Честно о первой версии</h3><p>Сейчас в каталоге ${count(games.length)} игр. Это небольшой учебный набор, а не полный рейтинг самых популярных игр всех времён. Текущие чарты можно проверить в <a href="https://store.steampowered.com/charts/mostplayed" target="_blank" rel="noopener">Steam Charts</a>.</p><p style="margin-top:15px">Профиль, отзывы и форум работают локально. Вход через Steam доступен в версии с Java-сервером. Импорт также распознаёт выбранные файлы .acf, названия и Steam App ID.</p><p style="margin-top:15px">Обложки и видео получены со страниц Steam. Общий балл объединяет отзывы игроков Steam и оценку критиков. Источники и даты указаны в карточках. Права принадлежат правообладателям. Видео требуют интернета. Заметки редакции подготовлены для прототипа и не выдают себя за личный опыт прохождения.</p><p style="margin-top:15px">Возрастные метки — редакционные ориентиры по распространённым рейтингам, не юридическая классификация. Сверяйте официальный рейтинг для своего региона.</p><div class="inline-actions"><a class="btn small" href="https://stopgame.ru/games" target="_blank" rel="noopener">StopGame ↗</a><a class="btn small" href="https://partner.steamgames.com/doc/webapi/iplayerservice" target="_blank" rel="noopener">Steam API ↗</a></div></div></div>`;}
@@ -272,9 +287,16 @@ function topicDetails(id){const t=[...state.topics,...seedTopics].find(x=>x.id==
 function quizCapture(){const f=$('#quiz-form');if(!f)return;const d=new FormData(f);state.prefs={...state.prefs,mood:d.get('mood'),time:Number(d.get('time')),mode:d.get('mode'),hardware:d.get('hardware'),age:Number(d.get('age')),free:d.has('free'),hideOwned:d.has('hideOwned')};}
 document.addEventListener('click',async e=>{const t=e.target.closest('button,a');if(!t)return;
   if(t.dataset.profileId){await changeAccount(()=>profileStore.switchLocal(t.dataset.profileId));return;}
-  if(t.dataset.action==='steam-logout'){await changeAccount(()=>profileStore.disconnect());return;}
+  if(t.dataset.action==='steam-logout'){await changeAccount(signedInProfile,'steam');return;}
+  if(t.dataset.action==='google-logout'){await changeAccount(signedInProfile,'google');return;}
   if(t.dataset.action==='steam-library'){await importSteamLibrary(t);return;}
-  if(t.dataset.action==='demo-profiles'){await changeAccount(()=>profileStore.addDemos());return;}
+  if(t.dataset.demoId){
+    const alreadyComparing=route==='discover';
+    showProfile(profileStore.previewDemo(t.dataset.demoId),'discover');
+    if(alreadyComparing) $('[data-demo-id="'+t.dataset.demoId+'"]')?.focus({preventScroll:true});
+    return;
+  }
+  if(t.dataset.action==='exit-demo'){showProfile(signedInProfile(),'discover');return;}
   if(t.dataset.action==='taste-setup'){quizCapture();save();openTasteSetup();return;}
   if(t.dataset.pager){
   const kind=t.dataset.pager;
@@ -338,20 +360,27 @@ try {
   ]);
   games = assembleCatalog(steamCatalog, snapshot, currentYear);
   if (hasJavaServer) {
-    try {
-      steam={available:true,...await steamRequest('session',{signal:AbortSignal.timeout(2500)})};
-      if (steam.steamId) state=profileStore.connect(steam.steamId) || state;
-    } catch { /* Local profiles remain available. */ }
+    const [steamSession, googleSession]=await Promise.allSettled([
+      steamRequest('session',{signal:AbortSignal.timeout(2500)}),
+      googleRequest('session',{signal:AbortSignal.timeout(2500)}),
+    ]);
+    if (steamSession.status==='fulfilled') steam={available:true,...steamSession.value};
+    if (googleSession.status==='fulfilled') google={available:true,...googleSession.value};
+    if (steam.steamId || google.subject) state=signedInProfile() || state;
   }
   const callback=new URL(location.href);
   const steamResult=callback.searchParams.get('steam');
-  if (steamResult) {
+  const googleResult=callback.searchParams.get('google');
+  if (steamResult || googleResult) {
     callback.searchParams.delete('steam');
+    callback.searchParams.delete('google');
     history.replaceState(null,'',callback);
   }
   render();
   if (steamResult === 'connected' && steam.steamId) toast('Вход через Steam выполнен.');
   if (steamResult === 'error') toast('Steam не подтвердил вход. Попробуй ещё раз.');
+  if (googleResult === 'connected' && google.subject) toast('Вход через Google выполнен.');
+  if (googleResult === 'error') toast('Google не подтвердил вход. Попробуй ещё раз.');
   if (!profileStore.available) toast('Хранилище недоступно. Изменения могут не сохраниться.');
   if (!snapshot) toast('Открыта основная подборка. Расширенный каталог пока недоступен.');
   if (route==='home' && state.daily?.day !== localDay()) openDaily();

@@ -324,7 +324,7 @@ final class SteamAccounts {
         }
     }
 
-    private static String token() {
+    static String token() {
         byte[] bytes = new byte[32];
         RANDOM.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
@@ -349,12 +349,12 @@ final class SteamAccounts {
         return null;
     }
 
-    private static String encode(Map<String, String> parameters) {
+    static String encode(Map<String, String> parameters) {
         return parameters.entrySet().stream().map(entry -> URLEncoder.encode(entry.getKey(), StandardCharsets.UTF_8)
             + "=" + URLEncoder.encode(entry.getValue(), StandardCharsets.UTF_8)).collect(Collectors.joining("&"));
     }
 
-    private static Map<String, String> decode(String query) {
+    static Map<String, String> decode(String query) {
         if (query == null || query.length() > 10000) throw new IllegalArgumentException("Invalid Steam callback");
         Map<String, String> result = new LinkedHashMap<>();
         for (String field : query.split("&")) {
@@ -367,7 +367,7 @@ final class SteamAccounts {
         return result;
     }
 
-    private static void redirect(HttpExchange exchange, String target) throws IOException {
+    static void redirect(HttpExchange exchange, String target) throws IOException {
         exchange.getResponseHeaders().set("Location", target);
         exchange.sendResponseHeaders(303, -1);
     }
