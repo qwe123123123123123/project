@@ -10,6 +10,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
@@ -20,6 +22,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import java.util.TreeSet;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
@@ -44,8 +48,9 @@ final class SteamAccounts {
     private final String origin;
     private final String apiKey;
     private final boolean secure;
+    private final SecretKeySpec cookieKey;
 
-    SteamAccounts(String publicUrl, String apiKey) {
+    SteamAccounts(String publicUrl, String apiKey, String cookieSecret) {
         URI uri = URI.create(publicUrl);
         secure = "https".equals(uri.getScheme());
         boolean localHttp = "http".equals(uri.getScheme()) && Set.of("localhost", "127.0.0.1").contains(
@@ -56,6 +61,10 @@ final class SteamAccounts {
         }
         origin = uri.getScheme() + "://" + uri.getAuthority();
         this.apiKey = apiKey;
+        if (cookieSecret != null && !cookieSecret.matches("[0-9a-f]{64}")) {
+            throw new IllegalArgumentException("NEXTPLAY_STEAM_SESSION_SECRET must be 32 bytes encoded as lowercase hex");
+        }
+        cookieKey = cookieSecret == null ? null : new SecretKeySpec(java.util.HexFormat.of().parseHex(cookieSecret), "HmacSHA256");
     }
 
     void handle(HttpExchange exchange) throws IOException {
@@ -87,16 +96,24 @@ final class SteamAccounts {
     }
 
     private void login(HttpExchange exchange) throws IOException {
-        Instant now = Instant.now();
-        states.values().removeIf(expires -> !expires.isAfter(now));
-        if (states.size() >= 4096) {
-            NextplayServer.json(exchange, 429, "{\"error\":\"try_later\"}");
+        String host = exchange.getRequestHeaders().getFirst("Host");
+        if (host != null && !URI.create(origin).getAuthority().equalsIgnoreCase(host)) {
+            redirect(exchange, origin + "/api/steam/login");
             return;
         }
-        String previousState = cookieValue(exchange, STATE_COOKIE);
-        if (previousState != null) states.remove(previousState);
+        Instant now = Instant.now();
         String state = token();
-        states.put(state, now.plus(STATE_TTL));
+        Instant expires = now.plus(STATE_TTL);
+        if (cookieKey == null) {
+            states.values().removeIf(expiry -> !expiry.isAfter(now));
+            if (states.size() >= 4096) {
+                NextplayServer.json(exchange, 429, "{\"error\":\"try_later\"}");
+                return;
+            }
+            String previousState = cookieValue(exchange, STATE_COOKIE);
+            if (previousState != null) states.remove(previousState);
+            states.put(state, expires);
+        } else state = signedCookie(STATE_COOKIE, state, expires);
         cookie(exchange, STATE_COOKIE, state, STATE_TTL.toSeconds());
         String selectId = OPENID + "/identifier_select";
         redirect(exchange, PROVIDER + "?" + encode(Map.of(
@@ -118,21 +135,17 @@ final class SteamAccounts {
                 redirect(exchange, "/?steam=error#profile");
                 return;
             }
-            Instant expires = states.remove(state);
+            boolean validState = cookieKey == null
+                ? validStateExpiry(states.remove(state)) : readSignedCookie(STATE_COOKIE, state) != null;
             cookie(exchange, STATE_COOKIE, "", 0);
-            if (expires != null && expires.isAfter(Instant.now())) {
+            if (validState) {
                 if ("cancel".equals(response.get("openid.mode"))) {
                     result = "cancel";
                 } else {
                     String steamId = steamId(response, returnTo(state), Instant.now());
                     if (steamId != null && verify(response)) {
-                        String previousSession = cookieValue(exchange, SESSION_COOKIE);
-                        if (previousSession != null) sessions.remove(previousSession);
-                        Instant now = Instant.now();
-                        sessions.values().removeIf(session -> !session.expires.isAfter(now));
-                        if (sessions.size() < 10000) {
-                            String sessionToken = token();
-                            sessions.put(sessionToken, new Session(steamId, now.plus(SESSION_TTL)));
+                        String sessionToken = issueSession(exchange, steamId);
+                        if (sessionToken != null) {
                             cookie(exchange, SESSION_COOKIE, sessionToken, SESSION_TTL.toSeconds());
                             result = "connected";
                         }
@@ -145,6 +158,23 @@ final class SteamAccounts {
             Thread.currentThread().interrupt();
         }
         redirect(exchange, "/?steam=" + result + "#profile");
+    }
+
+    private static boolean validStateExpiry(Instant expiry) {
+        return expiry != null && expiry.isAfter(Instant.now());
+    }
+
+    private String issueSession(HttpExchange exchange, String steamId) {
+        Instant now = Instant.now();
+        Instant expires = now.plus(SESSION_TTL);
+        if (cookieKey != null) return signedCookie(SESSION_COOKIE, steamId, expires);
+        String previousSession = cookieValue(exchange, SESSION_COOKIE);
+        if (previousSession != null) sessions.remove(previousSession);
+        sessions.values().removeIf(session -> !session.expires.isAfter(now));
+        if (sessions.size() >= 10000) return null;
+        String sessionToken = token();
+        sessions.put(sessionToken, new Session(steamId, expires));
+        return sessionToken;
     }
 
     static String steamId(Map<String, String> reply, String expectedReturnTo, Instant now) {
@@ -259,12 +289,39 @@ final class SteamAccounts {
     private Session session(HttpExchange exchange) {
         String id = cookieValue(exchange, SESSION_COOKIE);
         if (id == null) return null;
+        if (cookieKey != null) return readSignedCookie(SESSION_COOKIE, id);
         Session session = sessions.get(id);
         if (session != null && !session.expires.isAfter(Instant.now())) {
             sessions.remove(id, session);
             return null;
         }
         return session;
+    }
+
+    private String signedCookie(String name, String value, Instant expires) {
+        String payload = value + "." + expires.getEpochSecond();
+        return payload + "." + Base64.getUrlEncoder().withoutPadding().encodeToString(signature(name, payload));
+    }
+
+    private Session readSignedCookie(String name, String value) {
+        String[] parts = value.split("\\.", -1);
+        String valuePattern = name.equals(SESSION_COOKIE) ? "[0-9]{17}" : "[A-Za-z0-9_-]{43}";
+        if (parts.length != 3 || !parts[0].matches(valuePattern) || !parts[1].matches("[0-9]{1,12}")
+            || !parts[2].matches("[A-Za-z0-9_-]{43}")) return null;
+        if (!MessageDigest.isEqual(signature(name, parts[0] + "." + parts[1]),
+            Base64.getUrlDecoder().decode(parts[2]))) return null;
+        Instant expires = Instant.ofEpochSecond(Long.parseLong(parts[1]));
+        return validStateExpiry(expires) ? new Session(parts[0], expires) : null;
+    }
+
+    private byte[] signature(String name, String payload) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(cookieKey);
+            return mac.doFinal((origin + "\n" + name + "\n" + payload).getBytes(StandardCharsets.UTF_8));
+        } catch (GeneralSecurityException error) {
+            throw new IllegalStateException("Unable to verify Steam cookie", error);
+        }
     }
 
     private static String token() {
@@ -286,7 +343,7 @@ final class SteamAccounts {
         for (String line : exchange.getRequestHeaders().getOrDefault("Cookie", java.util.List.of())) {
             for (String pair : line.split(";")) if (pair.strip().startsWith(name + "=")) {
                 String value = pair.strip().substring(name.length() + 1);
-                if (value.matches("[A-Za-z0-9_-]{43}")) return value;
+                if (value.matches("[A-Za-z0-9_.-]{1,110}")) return value;
             }
         }
         return null;

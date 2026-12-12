@@ -51,7 +51,8 @@ public final class NextplayServer {
             publicUrl = "http://" + host + ":" + server.getAddress().getPort();
         }
         SteamAccounts steam = publicUrl == null ? null : new SteamAccounts(publicUrl,
-            System.getenv().getOrDefault("STEAM_WEB_API_KEY", "").strip());
+            System.getenv().getOrDefault("STEAM_WEB_API_KEY", "").strip(),
+            System.getenv("NEXTPLAY_STEAM_SESSION_SECRET"));
         NextplayServer app = new NextplayServer(readCatalog(), steam);
         server.setExecutor(Executors.newFixedThreadPool(Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors()))));
         server.createContext("/", app::handle);
