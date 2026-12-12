@@ -27,7 +27,7 @@ final class RecommendationEngine {
     record Component(String label, int weight, int value) {}
     record Match(Game game, Integer match, List<Component> breakdown, List<String> reasons,
                  List<String> adjustments, double cost) {}
-    private record Neighbor(double similarity, double vote) {}
+    private record Neighbor(int id, double similarity, double vote) {}
     record Suggestions(List<Match> games, boolean approximate) {
         Match daily() {
             if (approximate) return games.getFirst();
@@ -92,9 +92,10 @@ final class RecommendationEngine {
             if (affinity >= .5) reasons.add("похожа по жанру и характеру на вашу библиотеку");
         }
         List<Neighbor> neighbors = examples.stream().filter(other -> other.id != game.id)
-            .map(other -> new Neighbor(similarity(game, other), prefs.taste.get(other.id)))
+            .map(other -> new Neighbor(other.id, similarity(game, other), prefs.taste.get(other.id)))
             .filter(n -> n.similarity >= .4)
-            .sorted(Comparator.comparingDouble(Neighbor::similarity).reversed()).limit(5).toList();
+            .sorted(Comparator.comparingDouble(Neighbor::similarity).reversed()
+                .thenComparingInt(Neighbor::id)).limit(5).toList();
         if (!neighbors.isEmpty()) {
             double totalWeight = 0;
             double totalVote = 0;

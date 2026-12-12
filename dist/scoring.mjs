@@ -10,6 +10,10 @@ export const dimensions=['story','relax','challenge','social','explore'];
 export function experience(game) {
   if (game.intensity || vectors[game.id]) return game.intensity || vectors[game.id];
   if (game.curated) return dimensions.map(key => game.moods.includes(key) ? .8 : .2);
+  return genreModeExperience(game);
+}
+
+export function genreModeExperience(game) {
   const has = genre => game.genres.includes(genre);
   return [
     has('RPG') || has('Приключения') ? .65 : .25,
@@ -20,9 +24,12 @@ export function experience(game) {
   ];
 }
 export function gameSimilarity(game, other, vector = experience(game)) {
+  return featureSimilarity(game, other, vector, experience(other));
+}
+
+export function featureSimilarity(game, other, vector, otherVector) {
   const union = new Set([...game.genres, ...other.genres]);
   const common = game.genres.filter(genre => other.genres.includes(genre)).length;
-  const otherVector = experience(other);
   const distance = vector.reduce((sum, value, index) => sum + Math.abs(value - otherVector[index]), 0) / vector.length;
   return .65 * (union.size ? common / union.size : 0) + .35 * (1 - distance);
 }
