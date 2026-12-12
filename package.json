@@ -7,6 +7,7 @@
   "scripts": {
     "start": "electron .",
     "preview": "node server.cjs",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "evaluate": "node scripts/evaluate-model.mjs"
   }
 }

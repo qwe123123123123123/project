@@ -33,18 +33,26 @@ public final class NextplayServer {
     );
     private final RecommendationEngine engine;
     private final int catalogSize;
+    private final SteamAccounts steam;
 
-    private NextplayServer(List<Game> catalog) {
+    private NextplayServer(List<Game> catalog, SteamAccounts steam) {
         engine = new RecommendationEngine(catalog);
         catalogSize = catalog.size();
+        this.steam = steam;
     }
 
     public static void main(String[] args) throws IOException {
-        NextplayServer app = new NextplayServer(readCatalog());
         String host = System.getenv().getOrDefault("NEXTPLAY_HOST", "127.0.0.1");
         int port = args.length == 0 ? Integer.parseInt(System.getenv().getOrDefault("PORT", "4173"))
             : Integer.parseInt(args[0]);
         HttpServer server = HttpServer.create(new InetSocketAddress(host, port), 0);
+        String publicUrl = System.getenv("NEXTPLAY_PUBLIC_URL");
+        if (publicUrl == null && (host.equals("127.0.0.1") || host.equals("localhost"))) {
+            publicUrl = "http://" + host + ":" + server.getAddress().getPort();
+        }
+        SteamAccounts steam = publicUrl == null ? null : new SteamAccounts(publicUrl,
+            System.getenv().getOrDefault("STEAM_WEB_API_KEY", "").strip());
+        NextplayServer app = new NextplayServer(readCatalog(), steam);
         server.setExecutor(Executors.newFixedThreadPool(Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors()))));
         server.createContext("/", app::handle);
         server.start();
@@ -68,6 +76,13 @@ public final class NextplayServer {
         try (exchange) {
             String path = exchange.getRequestURI().getPath();
             String method = exchange.getRequestMethod();
+            if (path.startsWith("/api/steam/")) {
+                if (steam == null) {
+                    exchange.getResponseHeaders().set("Cache-Control", "no-store");
+                    json(exchange, 503, "{\"error\":\"steam_not_configured\"}");
+                } else steam.handle(exchange);
+                return;
+            }
             if (path.equals("/api/recommendations")) {
                 if (method.equals("POST")) recommend(exchange);
                 else methodNotAllowed(exchange, "POST");
@@ -196,12 +211,12 @@ public final class NextplayServer {
             .replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t") + "\"";
     }
 
-    private static void methodNotAllowed(HttpExchange exchange, String allow) throws IOException {
+    static void methodNotAllowed(HttpExchange exchange, String allow) throws IOException {
         exchange.getResponseHeaders().set("Allow", allow);
         json(exchange, 405, "{\"error\":\"Method not allowed\"}");
     }
 
-    private static void json(HttpExchange exchange, int status, String body) throws IOException {
+    static void json(HttpExchange exchange, int status, String body) throws IOException {
         send(exchange, status, MIME.get("json"), body.getBytes(StandardCharsets.UTF_8));
     }
 
